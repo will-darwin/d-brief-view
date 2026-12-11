@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- d-brief private viewer (brief/view.py). Served by GitHub Pages; holds no data. It fetches the sealed brief from the
+     repo's `data` branch through the GitHub API and decrypts it here with the key from the setup link's fragment
+     (#k=…), which the browser keeps in localStorage and never sends anywhere. -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Brief">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="referrer" content="no-referrer">
+<title>Brief</title>
+<style>body{margin:3rem auto;max-width:30rem;padding:0 1rem;font:15px/1.5 ui-sans-serif,system-ui,-apple-system,sans-serif;
+color:#6b6b74;background:#f4f4f5}@media(prefers-color-scheme:dark){body{background:#09090b;color:#a1a1aa}}</style>
+</head><body><p id="msg">Opening your brief…</p>
+<script>
+(async function () {
+  var enc = new TextEncoder();
+  function say(text) { document.getElementById('msg').textContent = text; }
+  function b64u(s) {
+    s = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); });
+  }
+  var fromLink = new URLSearchParams(location.hash.slice(1)).get('k');
+  if (fromLink) localStorage.setItem('brief-key', fromLink);
+  var k = localStorage.getItem('brief-key');
+  if (!k) return say('No key on this device yet. Open your setup link (brief view --link) here once.');
+  var html;
+  try {
+    var hk = await crypto.subtle.importKey('raw', b64u(k), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
+    var sk = await crypto.subtle.sign('HMAC', hk, enc.encode('d-brief seal'));
+    var aes = await crypto.subtle.importKey('raw', sk, 'AES-GCM', false, ['decrypt']);
+    var owner = location.hostname.split('.')[0], repo = location.pathname.split('/')[1];
+    var r = await fetch('https://api.github.com/repos/' + owner + '/' + repo + '/contents/brief.bin?ref=data',
+                        {headers: {Accept: 'application/vnd.github.raw'}, cache: 'no-store'});
+    if (!r.ok) return say('Could not load the brief (HTTP ' + r.status + '). Try again in a minute.');
+    var buf = new Uint8Array(await r.arrayBuffer());
+    var plain = await crypto.subtle.decrypt({name: 'AES-GCM', iv: buf.slice(0, 12), additionalData: enc.encode('d-brief view 1')},
+                                            aes, buf.slice(12));
+    html = new TextDecoder().decode(plain);
+  } catch (e) {
+    return say('Could not open the brief: the key does not match. Open your setup link again.');
+  }
+  document.open();
+  document.write(html);
+  document.close();
+})();
+</script></body></html>
